@@ -17,6 +17,7 @@ import SavedRoutesScreen from '../screens/profile/SavedRoutesScreen';
 import HelpSupportScreen from '../screens/profile/HelpSupportScreen';
 import AboutScreen from '../screens/profile/AboutScreen';
 import NotificationInboxScreen from '../screens/profile/NotificationInboxScreen';
+import MyReviewsScreen from '../screens/profile/MyReviewsScreen';
 import { useUserPreferences } from '../context/UserPreferencesContext';
 
 import { COLORS, FONTS, SHADOWS } from '../constants/theme';
@@ -54,6 +55,7 @@ const ProfileStackNav = () => (
     <ProfileStack.Screen name="NotificationInbox" component={NotificationInboxScreen} />
     <ProfileStack.Screen name="HelpSupport" component={HelpSupportScreen} />
     <ProfileStack.Screen name="About" component={AboutScreen} />
+    <ProfileStack.Screen name="MyReviews" component={MyReviewsScreen} />
   </ProfileStack.Navigator>
 );
 

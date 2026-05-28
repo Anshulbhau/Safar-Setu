@@ -288,7 +288,39 @@ export const getRouteTrips = async (routeId) => {
 export const getLiveVehicleLocations = async () => {
   const { data, error } = await supabase
     .from('vehicle_live_state')
-    .select('id, vehicle_id, latitude, longitude, speed, heading, signal_status, prediction_active, last_real_update, recorded_at, vehicle:vehicles(id, vehicle_number, capacity, vehicle_type)')
+    .select(`
+      id,
+      vehicle_id,
+      latitude,
+      longitude,
+      speed,
+      heading,
+      signal_status,
+      prediction_active,
+      last_real_update,
+      recorded_at,
+      vehicle:vehicles(
+        id,
+        vehicle_number,
+        capacity,
+        vehicle_type,
+        driver:profiles!buses_driver_id_fkey(
+          id,
+          name,
+          driver_rating_stats(
+            average_rating,
+            total_reviews,
+            safety_score,
+            smooth_driving_count,
+            rash_driving_count,
+            sudden_braking_count,
+            overspeeding_count,
+            polite_behavior_count,
+            clean_bus_count
+          )
+        )
+      )
+    `)
     .order('recorded_at', { ascending: false });
 
   if (error) {
@@ -296,7 +328,35 @@ export const getLiveVehicleLocations = async () => {
     // Fallback gracefully to vehicle_locations
     const fbResult = await supabase
       .from('vehicle_locations')
-      .select('id, vehicle_id, latitude, longitude, speed, recorded_at, vehicle:vehicles(id, vehicle_number, capacity, vehicle_type)')
+      .select(`
+        id,
+        vehicle_id,
+        latitude,
+        longitude,
+        speed,
+        recorded_at,
+        vehicle:vehicles(
+          id,
+          vehicle_number,
+          capacity,
+          vehicle_type,
+          driver:profiles!buses_driver_id_fkey(
+            id,
+            name,
+            driver_rating_stats(
+              average_rating,
+              total_reviews,
+              safety_score,
+              smooth_driving_count,
+              rash_driving_count,
+              sudden_braking_count,
+              overspeeding_count,
+              polite_behavior_count,
+              clean_bus_count
+            )
+          )
+        )
+      `)
       .order('recorded_at', { ascending: false });
 
     if (fbResult.error) {
@@ -325,6 +385,7 @@ export const getLiveVehicleLocations = async () => {
         longitude: Number(location.longitude) || 0,
       },
       recordedAt: location.recorded_at,
+      driver: location.vehicle?.driver || null,
     }));
 
     return { vehicles, error: null };
@@ -353,6 +414,7 @@ export const getLiveVehicleLocations = async () => {
       longitude: Number(location.longitude) || 0,
     },
     recordedAt: location.recorded_at,
+    driver: location.vehicle?.driver || null,
   }));
 
   return { vehicles, error: null };
@@ -361,7 +423,35 @@ export const getLiveVehicleLocations = async () => {
 export const getRouteVehicles = async (routeId) => {
   const tripResult = await supabase
     .from('trips')
-    .select('id, vehicle_id, status, direction, start_time, end_time, vehicle:vehicles(id, vehicle_number, capacity, vehicle_type)')
+    .select(`
+      id,
+      vehicle_id,
+      status,
+      direction,
+      start_time,
+      end_time,
+      driver:profiles!trips_driver_id_fkey(
+        id,
+        name,
+        driver_rating_stats(
+          average_rating,
+          total_reviews,
+          safety_score,
+          smooth_driving_count,
+          rash_driving_count,
+          sudden_braking_count,
+          overspeeding_count,
+          polite_behavior_count,
+          clean_bus_count
+        )
+      ),
+      vehicle:vehicles(
+        id,
+        vehicle_number,
+        capacity,
+        vehicle_type
+      )
+    `)
     .eq('route_id', routeId)
     .in('status', ['running', 'scheduled']);
 
@@ -407,6 +497,7 @@ export const getRouteVehicles = async (routeId) => {
       },
       tripId: trip?.id,
       direction: normalizeDirection(trip?.direction),
+      driver: trip?.driver || null,
     };
   });
 
@@ -478,7 +569,39 @@ export const subscribeToAllVehicleLocations = (onUpdate) => {
 export const getVehicleActiveTrip = async (vehicleId) => {
   const { data, error } = await supabase
     .from('trips')
-    .select('id, route_id, direction, status, route:routes(id, route_name, start_location, end_location, distance_km, route_stops(id, stop_order, stop:stops(id, stop_name, latitude, longitude))))')
+    .select(`
+      id,
+      route_id,
+      direction,
+      status,
+      driver:profiles!trips_driver_id_fkey(
+        id,
+        name,
+        driver_rating_stats(
+          average_rating,
+          total_reviews,
+          safety_score,
+          smooth_driving_count,
+          rash_driving_count,
+          sudden_braking_count,
+          overspeeding_count,
+          polite_behavior_count,
+          clean_bus_count
+        )
+      ),
+      route:routes(
+        id,
+        route_name,
+        start_location,
+        end_location,
+        distance_km,
+        route_stops(
+          id,
+          stop_order,
+          stop:stops(id, stop_name, latitude, longitude)
+        )
+      )
+    `)
     .eq('vehicle_id', vehicleId)
     .eq('status', 'running')
     .maybeSingle();
@@ -495,6 +618,7 @@ export const getVehicleActiveTrip = async (vehicleId) => {
       direction: normalizeDirection(data.direction),
       status: data.status,
       route: translatedRoute,
+      driver: data.driver || null,
     },
     error: null,
   };
@@ -554,4 +678,146 @@ export const updateProfile = async (userId, changes) => {
     .select('id, name, phone, email, role, created_at')
     .single();
   return { profile: data, error };
+};
+
+// --- Driver Review & Safety Rating Functions ---
+
+export const getDriverRatings = async () => {
+  const { data, error } = await supabase
+    .from('driver_rating_stats')
+    .select(`
+      driver_id,
+      average_rating,
+      total_reviews,
+      safety_score,
+      driver:profiles!driver_rating_stats_driver_id_fkey(name)
+    `);
+  return { ratings: data || [], error };
+};
+
+export const getDriverRatingRPC = async (driverId) => {
+  const { data, error } = await supabase
+    .rpc('get_driver_rating', { driver_uuid: driverId });
+  return { rating: data, error };
+};
+
+export const getDriverReviews = async (driverId) => {
+  const { data, error } = await supabase
+    .from('driver_reviews')
+    .select(`
+      id,
+      driver_id,
+      user_id,
+      trip_id,
+      vehicle_id,
+      rating,
+      review_text,
+      smooth_driving,
+      rash_driving,
+      sudden_braking,
+      overspeeding,
+      polite_behavior,
+      clean_bus,
+      created_at,
+      reviewer:profiles!driver_reviews_user_id_fkey(name)
+    `)
+    .eq('driver_id', driverId)
+    .eq('is_deleted', false)
+    .order('created_at', { ascending: false });
+
+  return { reviews: data || [], error };
+};
+
+export const createDriverReview = async (reviewData) => {
+  const { data, error } = await supabase
+    .from('driver_reviews')
+    .insert([
+      {
+        driver_id: reviewData.driverId,
+        user_id: reviewData.userId,
+        trip_id: reviewData.tripId,
+        vehicle_id: reviewData.vehicleId,
+        rating: reviewData.rating,
+        review_text: reviewData.reviewText || '',
+        smooth_driving: !!reviewData.smoothDriving,
+        rash_driving: !!reviewData.rashDriving,
+        sudden_braking: !!reviewData.suddenBraking,
+        overspeeding: !!reviewData.overspeeding,
+        polite_behavior: !!reviewData.politeBehavior,
+        clean_bus: !!reviewData.cleanBus,
+        is_deleted: false,
+        is_flagged: false,
+      }
+    ])
+    .select()
+    .single();
+
+  return { review: data, error };
+};
+
+export const updateDriverReview = async (reviewId, reviewData) => {
+  const { data, error } = await supabase
+    .from('driver_reviews')
+    .update({
+      rating: reviewData.rating,
+      review_text: reviewData.reviewText || '',
+      smooth_driving: !!reviewData.smoothDriving,
+      rash_driving: !!reviewData.rashDriving,
+      sudden_braking: !!reviewData.suddenBraking,
+      overspeeding: !!reviewData.overspeeding,
+      polite_behavior: !!reviewData.politeBehavior,
+      clean_bus: !!reviewData.cleanBus,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', reviewId)
+    .select()
+    .single();
+
+  return { review: data, error };
+};
+
+export const deleteDriverReview = async (reviewId) => {
+  const { data, error } = await supabase
+    .from('driver_reviews')
+    .update({
+      is_deleted: true,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', reviewId)
+    .select()
+    .single();
+
+  return { review: data, error };
+};
+
+export const getMyReviews = async (userId) => {
+  const { data, error } = await supabase
+    .from('driver_reviews')
+    .select(`
+      id,
+      driver_id,
+      user_id,
+      trip_id,
+      vehicle_id,
+      rating,
+      review_text,
+      smooth_driving,
+      rash_driving,
+      sudden_braking,
+      overspeeding,
+      polite_behavior,
+      clean_bus,
+      created_at,
+      driver:profiles!driver_reviews_driver_id_fkey(name),
+      trip:trips(
+        id,
+        route:routes(route_name)
+      ),
+      vehicle:vehicles(vehicle_number)
+    `)
+    .eq('user_id', userId)
+    .eq('is_deleted', false)
+    .order('created_at', { ascending: false });
+
+  return { reviews: data || [], error };
 };

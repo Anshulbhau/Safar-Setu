@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOWS } from '../../constants/theme';
+import { getDriverSafetyBadge, renderMiniStars } from '../../utils/driverUtils';
 import { 
   getLiveVehicleLocations, 
   subscribeToAllVehicleLocations, 
@@ -1057,6 +1058,39 @@ const LiveMapScreen = () => {
                 <Text style={styles.panelValue}>{selectedBus.capacity} passengers</Text>
               </View>
             </View>
+
+            {/* Driver Info Banner */}
+            {selectedBus.driver ? (() => {
+              const driver = selectedBus.driver;
+              const stats = driver.driver_rating_stats?.[0] || { average_rating: 0, total_reviews: 0, safety_score: 100 };
+              const badge = getDriverSafetyBadge(stats);
+              return (
+                <View style={styles.driverContainer}>
+                  <View style={styles.driverAvatar}>
+                    <Text style={styles.driverAvatarText}>{(driver.name || 'D').charAt(0).toUpperCase()}</Text>
+                  </View>
+                  <View style={styles.driverDetails}>
+                    <Text style={styles.driverName}>🧑 Driver: {driver.name}</Text>
+                    <View style={styles.driverRatingRow}>
+                      {renderMiniStars(stats.average_rating)}
+                      <Text style={styles.driverRatingText}>
+                        {Number(stats.average_rating || 0).toFixed(1)} ({stats.total_reviews || 0} reviews)
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={[styles.safetyBadge, { backgroundColor: badge.glowColor, borderColor: badge.color }]}>
+                    <Ionicons name={badge.icon} size={12} color={badge.color} />
+                    <Text style={[styles.safetyBadgeText, { color: badge.color }]}>{badge.text}</Text>
+                  </View>
+                </View>
+              );
+            })() : (
+              <View style={styles.driverContainer}>
+                <Ionicons name="person-circle" size={24} color={COLORS.textLight} />
+                <Text style={[styles.driverName, { marginLeft: 8 }]}>No Driver Assigned</Text>
+              </View>
+            )}
+
             <View style={styles.panelRoute}>
               <View style={styles.panelRouteItem}>
                 <View style={[styles.routeDot, { backgroundColor: bgDotColor }]} />
@@ -1218,6 +1252,61 @@ const styles = StyleSheet.create({
   panelRouteItem: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   routeDot: { width: 10, height: 10, borderRadius: 5 },
   panelRouteText: { color: COLORS.text, fontSize: FONTS.sizes.sm },
+  driverContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC', // Standard soft background
+    borderRadius: RADIUS.lg,
+    padding: SPACING.sm,
+    marginBottom: SPACING.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  driverAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.primary + '15', // Soft blue avatar background
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: SPACING.sm,
+  },
+  driverAvatarText: {
+    color: COLORS.primary, // Dark primary colored text
+    fontWeight: '800',
+    fontSize: FONTS.sizes.sm,
+  },
+  driverDetails: {
+    flex: 1,
+  },
+  driverName: {
+    color: COLORS.text,
+    fontSize: FONTS.sizes.sm,
+    fontWeight: '700',
+  },
+  driverRatingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  driverRatingText: {
+    color: '#9CA3AF',
+    fontSize: 10,
+    marginLeft: 4,
+  },
+  safetyBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: RADIUS.full,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: 1,
+  },
+  safetyBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
 });
 
 export default LiveMapScreen;

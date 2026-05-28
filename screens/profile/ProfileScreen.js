@@ -22,6 +22,7 @@ import { SafarSetuIcon } from '../../components/SafarSetuLogo';
 import { useAuth } from '../../context/AuthContext';
 import { useTickets } from '../../context/TicketContext';
 import { useUserPreferences } from '../../context/UserPreferencesContext';
+import { getMyReviews } from '../../services/supabaseService';
 
 const ProfileScreen = ({ navigation }) => {
   const insets = useSafeAreaInsets();
@@ -33,6 +34,24 @@ const ProfileScreen = ({ navigation }) => {
   const [editName, setEditName] = useState(user?.name || '');
   const [editEmail, setEditEmail] = useState(user?.email || '');
   const [saving, setSaving] = useState(false);
+  const [reviewsCount, setReviewsCount] = useState(0);
+
+  React.useEffect(() => {
+    const fetchReviewsCount = async () => {
+      if (user?.id) {
+        const { reviews, error } = await getMyReviews(user.id);
+        if (!error && reviews) {
+          setReviewsCount(reviews.length);
+        }
+      }
+    };
+    fetchReviewsCount();
+
+    const unsubscribe = navigation.addListener('focus', () => {
+      fetchReviewsCount();
+    });
+    return unsubscribe;
+  }, [user?.id, navigation]);
 
   const activeTickets = tickets.filter((t) => t.status === 'active');
   const totalSpent = tickets.reduce((s, t) => s + (t.fare || 0), 0);
@@ -71,6 +90,12 @@ const ProfileScreen = ({ navigation }) => {
       label: 'Saved Routes',
       count: savedRoutes.length,
       onPress: () => navigation.navigate('SavedRoutes'),
+    },
+    {
+      icon: 'star-outline',
+      label: 'My Reviews',
+      count: reviewsCount,
+      onPress: () => navigation.navigate('MyReviews'),
     },
     {
       icon: 'card-outline',
