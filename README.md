@@ -848,7 +848,7 @@ Copyright (c) 2026 Anshulbhau. All rights reserved.
 * **Project Name:** SafarSetu Smart Transit System
 * **Academic Year:** 2026
 * **Scope:** Cross-Platform Mobile Applications / Smart City Architectures
-* **Primary Developer:** Anshulbhau
+* **Primary Developer:** Anshulbhau , Shivam Pandoh , Gokul Kangotra , Abhinandan
 * **Supabase Instance Host:** `https://rpqeavqoidtwfxzmdplb.supabase.co`
 
 ---
