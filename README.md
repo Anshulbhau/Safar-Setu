@@ -23,9 +23,10 @@ Designed for academic project submission, developer onboarding, and production s
 8. [API & Service Layer Reference](#-api--service-layer-reference)
 9. [User & Administrator Workflows](#-user--administrator-workflows)
 10. [Security & Robustness Features](#-security--robustness-features)
-11. [Troubleshooting & Debugging](#-troubleshooting--debugging)
-12. [Future Enhancements Roadmap](#-future-enhancements-roadmap)
-13. [License & Submission Metadata](#-license--submission-metadata)
+11. [IoT GPS Tracking Hardware (ESP32)](#-iot-gps-tracking-hardware-esp32)
+12. [Troubleshooting & Debugging](#-troubleshooting--debugging)
+13. [Future Enhancements Roadmap](#-future-enhancements-roadmap)
+14. [License & Submission Metadata](#-license--submission-metadata)
 
 ---
 
@@ -519,6 +520,292 @@ All backend network transactions are consolidated inside `services/supabaseServi
 * **Database Row-Level Security (RLS):** Supabase PostgreSQL schemas enforce strict security rules. Passkeys and user profiles can only be written or edited by their verified owners.
 * **Weighted Review Verification System:** Database validation rules prevent edits or deletions to reviews once $24\text{ hours}$ have elapsed, protecting driver records from systemic tampering.
 * **Graceful Location Telemetry Fallback:** If high-frequency GPS updates are interrupted, the geometric engine switches to dead reckoning tracking based on last known speed and heading coordinates.
+
+---
+
+## 🛰️ IoT GPS Tracking Hardware (ESP32)
+
+### 🔄 Admin Trip Management & Live Tracking Workflow
+1. **Trip Initialization:** The transit administrator starts a scheduled trip from the **SafarSetu Admin Portal**. This transitions the trip record status to `'running'` in the Supabase database.
+2. **GPS Broadcast Activation:** Once the trip status is set to `'running'`, the physical hardware tracking device (an **ESP32 microprocessor** paired with a **Neo-6M GPS module**) mounted on the vehicle starts broadcasting active geolocation telemetry to the Supabase Edge Function endpoint (`update-location`).
+3. **Real-time Map Synchronization:** The passenger's mobile application subscribes to these database updates using **Supabase Realtime WebSockets** channels. As the hardware GPS unit broadcasts new coordinates, the vehicle's position moves dynamically in real time on the interactive passenger map.
+
+### 💻 Hardware Tracker Firmware (ESP32 C++ Sketch)
+Below is the C++ code written for the ESP32 platform using the **TinyGPS++** library to parse NMEA sentences and transmit GPS updates periodically to the Supabase Edge Function:
+
+```cpp
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <TinyGPS++.h>
+#include <HardwareSerial.h>
+
+// ======================
+// WiFi Credentials
+// ======================
+const char* ssid = "ENTER-YOUR-SSID";
+const char* password = "ENTER PASSWORD";
+
+// ======================
+// Supabase Edge Function
+// ======================
+const char* serverURL =
+  "https://rpqeavqoidtwfxzmdplb.supabase.co/functions/v1/update-location";
+
+// NOTE: The VEHICLE_ID is retrieved from your Supabase 'vehicles' table record
+const char* VEHICLE_ID =
+  "997d05b5-0a0b-4e88-8a99-000354a8763d";
+
+const char* API_SECRET =
+  "gps_safarsetu_x9k2m7p4q1";
+
+// ======================
+// GPS
+// ======================
+TinyGPSPlus gps;
+HardwareSerial gpsSerial(1);
+
+// ======================
+// Timing
+// ======================
+unsigned long lastSent = 0;
+const unsigned long INTERVAL = 2000;
+
+// ======================
+// WiFi Reconnect
+// ======================
+unsigned long lastWifiCheck = 0;
+const unsigned long WIFI_CHECK_INTERVAL = 5000;
+
+// ======================
+// Previous Coordinates
+// ======================
+float lastLat = 0;
+float lastLng = 0;
+bool hasPreviousLocation = false;
+
+// ======================
+// Setup
+// ======================
+void setup() {
+
+  Serial.begin(115200);
+
+  // GPS RX, TX
+  gpsSerial.begin(9600, SERIAL_8N1, 16, 17);
+
+  connectWiFi();
+
+  Serial.println("GPS Tracking Started");
+}
+
+// ======================
+// Main Loop
+// ======================
+void loop() {
+
+  // Continuously parse GPS
+  while (gpsSerial.available()) {
+    gps.encode(gpsSerial.read());
+  }
+
+  // Reconnect WiFi if needed
+  if (millis() - lastWifiCheck >= WIFI_CHECK_INTERVAL) {
+
+    lastWifiCheck = millis();
+
+    if (WiFi.status() != WL_CONNECTED) {
+
+      Serial.println("WiFi disconnected. Reconnecting...");
+      connectWiFi();
+    }
+  }
+
+  // Process valid GPS updates
+  if (
+    gps.location.isValid() &&
+    gps.location.isUpdated()
+  ) {
+
+    float lat = gps.location.lat();
+    float lng = gps.location.lng();
+    float speed = gps.speed.kmph();
+    float heading = gps.course.deg();
+
+    int satellites = gps.satellites.value();
+    float hdop = gps.hdop.hdop();
+
+    Serial.println("--------------------------------");
+    Serial.println("Latitude: " + String(lat, 6));
+    Serial.println("Longitude: " + String(lng, 6));
+    Serial.println("Speed: " + String(speed));
+    Serial.println("Heading: " + String(heading));
+    Serial.println("Satellites: " + String(satellites));
+    Serial.println("HDOP: " + String(hdop));
+    Serial.println("Age: " + String(gps.location.age()));
+
+    // ======================
+    // GPS Quality Filtering
+    // ======================
+    bool gpsQualityGood =
+      satellites >= 4 &&
+      hdop > 0 &&
+      hdop < 3 &&
+      gps.location.age() < 3000;
+
+    if (!gpsQualityGood) {
+
+      Serial.println("Poor GPS quality. Skipping upload.");
+      delay(10);
+      return;
+    }
+
+    // ======================
+    // Jump Protection
+    // ======================
+    if (hasPreviousLocation) {
+
+      double distance =
+        TinyGPSPlus::distanceBetween(
+          lastLat,
+          lastLng,
+          lat,
+          lng
+        );
+
+      // Reject impossible jump > 2km
+      if (distance > 2000) {
+
+        Serial.println("GPS jump detected!");
+        Serial.println("Distance: " + String(distance));
+
+        delay(10);
+        return;
+      }
+    }
+
+    // ======================
+    // Send Every 2 sec
+    // ======================
+    if (millis() - lastSent >= INTERVAL) {
+
+      sendLocation(
+        lat,
+        lng,
+        speed,
+        heading
+      );
+
+      lastLat = lat;
+      lastLng = lng;
+      hasPreviousLocation = true;
+
+      lastSent = millis();
+    }
+  }
+
+  delay(10);
+}
+
+// ======================
+// WiFi Connect
+// ======================
+void connectWiFi() {
+
+  WiFi.begin(ssid, password);
+
+  Serial.print("Connecting to WiFi");
+
+  unsigned long startAttempt = millis();
+
+  while (
+    WiFi.status() != WL_CONNECTED &&
+    millis() - startAttempt < 10000
+  ) {
+
+    delay(500);
+    Serial.print(".");
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+
+    Serial.println("\nWiFi connected!");
+    Serial.println(WiFi.localIP());
+
+  } else {
+
+    Serial.println("\nWiFi connection failed");
+  }
+}
+
+// ======================
+// Send GPS Data
+// ======================
+void sendLocation(
+  float lat,
+  float lng,
+  float speed,
+  float heading
+) {
+
+  if (WiFi.status() != WL_CONNECTED) {
+
+    Serial.println("No WiFi. Upload skipped.");
+    return;
+  }
+
+  HTTPClient http;
+
+  http.begin(serverURL);
+
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("x-api-secret", API_SECRET);
+
+  // Reduced timeout
+  http.setTimeout(3000);
+
+  // ======================
+  // JSON Payload
+  // ======================
+  String payload = "{";
+
+  payload += "\"vehicle_id\":\"" + String(VEHICLE_ID) + "\",";
+  payload += "\"latitude\":" + String(lat, 6) + ",";
+  payload += "\"longitude\":" + String(lng, 6) + ",";
+  payload += "\"speed\":" + String(speed, 1) + ",";
+  payload += "\"heading\":" + String(heading, 1);
+
+  payload += "}";
+
+  Serial.println("Sending Location...");
+  Serial.println(payload);
+
+  int responseCode = http.POST(payload);
+
+  Serial.println("Response Code: " + String(responseCode));
+
+  if (responseCode > 0) {
+
+    String response = http.getString();
+
+    Serial.println("Response:");
+    Serial.println(response);
+
+  } else {
+
+    Serial.println("HTTP Request Failed");
+  }
+
+  http.end();
+}
+```
+
+### 🔍 Code Walkthrough & Telemetry Filtering
+* **WiFi Reconnect Routine (`connectWiFi` & `loop` checks):** Ensures the microprocessor handles spotty cellular/outdoor networks by checking connection status every 5 seconds, triggering a non-blocking reconnect if the link drops.
+* **Supabase REST Edge Function Integration (`sendLocation`):** Uses an HTTP POST request to securely transmit JSON payloads. To authenticate the hardware request, it passes a custom `x-api-secret` header matching the Supabase Edge Function requirements, formatting high-precision coordinate values to 6 decimal places.
+* **Precision Filtering & Quality Control:**
+  * **Satellite Count & HDOP checks:** Telemetry is only pushed to the database if the module has locked onto at least 4 satellites and the Horizontal Dilution of Precision (HDOP) is below 3.0.
+  * **GPS Data Age check:** Rejects updates older than 3 seconds to avoid sending stale telemetry.
+* **Jump Protection (Telemetry De-noising):** Computes the **Haversine distance** between the last successfully transmitted coordinates and the newly read coordinates. If the calculated jump is greater than $2\text{ km}$, it classifies the anomaly as a GPS signal reflection/drift and rejects the transmission, ensuring the passenger map does not show "teleporting" vehicles.
 
 ---
 
